@@ -24,7 +24,7 @@ Além do que há no site, o app:
 **Aviso do Windows:** o app não tem assinatura digital, então o SmartScreen pode alertar na primeira abertura. Confira o SHA-256 do arquivo com o que está na página da versão:
 
 ```powershell
-Get-FileHash ".\BTC Status.exe"
+Get-FileHash ".\BTC.Status.exe"
 ```
 
 **Atualizar:** feche o app, baixe a versão nova e substitua o arquivo. Os alertas e as configurações continuam.
