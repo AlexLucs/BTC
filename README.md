@@ -17,7 +17,8 @@ Além do que há no site, o app:
 - fica fixo no topo ou no fundo da área de trabalho, como um widget;
 - encaixa nas bordas da tela ao ser arrastado;
 - aparece ou some com **Ctrl+Alt+B**;
-- lembra a posição e o modo da janela.
+- lembra a posição e o modo da janela;
+- se atualiza sozinho.
 
 **Requisitos:** Windows 10 ou 11 com o [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), que já vem no Windows 11.
 
@@ -27,7 +28,9 @@ Além do que há no site, o app:
 Get-FileHash ".\BTC.Status.exe"
 ```
 
-**Atualizar:** feche o app, baixe a versão nova e substitua o arquivo. Os alertas e as configurações continuam.
+**Atualizar:** o app se atualiza sozinho. Ele procura uma versão nova 1 minuto depois de abrir e a cada 24 horas, baixa, confere a assinatura e avisa na barra. A versão nova vale ao clicar em **Reiniciar** ou na próxima abertura. Para procurar na hora, clique no número da versão, na barra. Os alertas e as configurações continuam.
+
+Se o aviso mostrar **Baixar**, o app não conseguiu trocar o arquivo na pasta em que está: feche-o, baixe a versão nova e substitua o arquivo. O mesmo vale para versões anteriores à 2.1.0, que não se atualizam sozinhas.
 
 ## Fontes dos dados
 
