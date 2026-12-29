@@ -39,7 +39,6 @@ const URL_GRAFICO = 'https://s.tradingview.com/embed-widget/symbol-overview/?loc
 const CHAVE_ALERTAS = 'alertasjson';
 const CHAVE_ESTADO = 'ultimoEstado';     // último estado exibido (ver "Último estado salvo")
 const CHAVE_COMPACTO = 'modoCompacto';   // só no navegador; no app, o modo fica no .ini (lado nativo)
-const CAMPOS_TAXA = ['fastestFee', 'halfHourFee', 'hourFee', 'minimumFee'];
 
 // ---------------------------------------------------------------------------
 // Tempos (ms). Cada ciclo espera "mínimo + aleatório(0..variação)" entre as
@@ -71,7 +70,10 @@ const WS_RECONEXAO_MAX = 60000;
 const TIMEOUT_REQUISICAO = 8000;
 const ESPERA_REPETIR_ESTADO_JANELA = 10000; // espera longa do estado da janela falhou: tenta de novo
 const ESPERA_AVISO_ATALHO = 15000;          // aviso de atalho global em uso fecha sozinho
-const ATRASO_CHECAGEM_ALARMES = 1000;
+const ESPERA_1A_ATUALIZACAO = 60000;         // versão nova: 1 min depois de abrir, para não pesar na abertura...
+const INTERVALO_ATUALIZACAO = 24 * 60 * 60 * 1000; // ...e uma vez por dia
+const ESPERA_RESULTADO_VERSAO = 5000;         // resultado da procura pelo clique; depois, volta a versão
+const ESPERA_REPETIR_ALERTAS = 1000;         // leitura dos alertas falhou: tenta mais uma vez
 const SILENCIO_PADRAO = 15000;
 const SILENCIO_APOS_CARREGAR = 5000;
 // Alarme: o som toca TOQUES_ALARME vezes quando o diálogo aparece e para. Sem movimento
@@ -152,8 +154,9 @@ const gruposSalvos = new Set();
 // Cadeias que ligam e desligam conforme a necessidade (ver ajustarFontes).
 let precosLigados = false;        // REST + WebSocket de preços
 const fontes = {
-	taxas: { ligada: false, geracao: 0 },
-	dolar: { ligada: false, geracao: 0 },
+	// "respondidaEm": Date.now() da última resposta boa (ver esperaDoIntervaloMinimo).
+	taxas: { ligada: false, geracao: 0, respondidaEm: 0 },
+	dolar: { ligada: false, geracao: 0, respondidaEm: 0 },
 };
 // Ritmo das consultas (regras.js): o dólar recua quando a cotação para; as taxas seguem a atividade.
 let ritmoDolar = { intervalo: DOLAR_INTERVALO_MIN, semMudanca: 0 };
@@ -206,7 +209,7 @@ let ultimaInteracao = Date.now();
 // usuário voltar (e só conta os ~17 min a partir dessa atividade).
 let alarmeSemAtividade = false;
 
-const timers = { preco: 0, taxas: 0, dolar: 0, alarmes: 0, silencio: 0, ocultarAlarme: 0, wsVigia: 0, wsSonda: 0, wsReconexao: 0 };
+const timers = { relogio: 0, preco: 0, taxas: 0, dolar: 0, silencio: 0, ocultarAlarme: 0, wsVigia: 0, wsSonda: 0, wsReconexao: 0 };
 
 const el = id => document.getElementById(id);
 
@@ -229,7 +232,7 @@ function capturarElementos() {
 		faixaMinima: el('faixaMinima'),
 		maximaUSD: el('highPriceDol'),
 		minimaUSD: el('lowPriceDol'),
-		taxas: Object.fromEntries(CAMPOS_TAXA.map(campo => [campo, el(campo)])),
+		taxas: Object.fromEntries(CAMPOS_TAXAS.map(campo => [campo, el(campo)])),
 		overlay: el('overlay'),
 		grafico: el('grafico'),
 		tabelaInfo: document.querySelector('.bottom-left-info table'),
@@ -241,7 +244,7 @@ function capturarElementos() {
 		corpoTabela: el('alertasTabela').tBodies[0],
 	};
 	ui.grupos = {
-		brl: [ui.preco, ui.horario, document.querySelector('.percentual'), ui.maxima, ui.minima, ui.faixaMaxima, ui.faixaMinima],
+		brl: [ui.preco, document.querySelector('.percentual'), ui.maxima, ui.minima, ui.faixaMaxima, ui.faixaMinima],
 		usdt: [ui.usdt, ui.maximaUSD, ui.minimaUSD],
 		dolarImplicito: [ui.dolarImplicito],
 		dolarComercial: [ui.dolarComercial],
@@ -427,6 +430,8 @@ function ajustarFontes() {
 	}
 	ajustarAssinaturas();
 	atualizarGrafico();
+	conferirAtualizacao();
+	atualizarRelogio();
 }
 
 function ligarPrecos() {
@@ -455,10 +460,18 @@ function desligarPrecos() {
 	// Só exibição daqui em diante: um preço parado não pode disparar alarme.
 	ultimoPrecoBRL = NaN;
 	ultimoPrecoUSD = NaN;
-	for (const nome of ['preco', 'alarmes', 'wsReconexao']) {
+	for (const nome of ['preco', 'wsReconexao']) {
 		clearTimeout(timers[nome]);
 		timers[nome] = 0;
 	}
+}
+
+/** Quanto falta (ms) para a fonte poder ser consultada de novo; 0 = já pode. */
+function esperaDoIntervaloMinimo(nome) {
+	const minimo = nome === 'taxas' ? TAXAS_INTERVALO_MIN : DOLAR_INTERVALO_MIN;
+	const decorrido = Date.now() - fontes[nome].respondidaEm;
+	// Negativo: o relógio do computador voltou; consulta em vez de esperar demais.
+	return decorrido >= 0 && decorrido < minimo ? minimo - decorrido : 0;
 }
 
 function ligarFonte(nome) {
@@ -466,6 +479,12 @@ function ligarFonte(nome) {
 	fonte.ligada = true;
 	Metricas.contar(`fonte:ligada:${nome}`);
 	const geracao = ++fonte.geracao;
+	const espera = esperaDoIntervaloMinimo(nome);
+	if (espera > 0) {
+		// Minimizar e restaurar não fura o intervalo mínimo da API: o valor na tela ainda vale.
+		agendar(nome, nome === 'taxas' ? atualizarTaxas : atualizarDolar, espera, 0, geracao);
+		return;
+	}
 	if (nome === 'taxas') {
 		if (taxasNaTela) marcarSalvo('taxas');
 		atualizarTaxas(geracao);
@@ -490,7 +509,7 @@ function desligarFonte(nome) {
 // preço não depende do "load". Vale só para a 1ª consulta.
 const ID_PRECO_NO_HTML = 'preco-inicial';
 const URL_PRECO_INICIAL = '/preco-inicial';
-let precoPythonPendente = isApp && location.protocol === 'http:';
+let precoNativoPendente = isApp && location.protocol === 'http:';
 
 /** Preço que o protocolo do app pôs no HTML (lido uma vez; o bloco sai da página). */
 function lerPrecoNoHtml() {
@@ -522,8 +541,8 @@ async function buscarPrecoInicial() {
  * falharem, vale o erro do REST).
  */
 function buscarTickers() {
-	if (!precoPythonPendente) return buscarJSON(URL_TICKERS);
-	precoPythonPendente = false;
+	if (!precoNativoPendente) return buscarJSON(URL_TICKERS);
+	precoNativoPendente = false;
 	const noHtml = lerPrecoNoHtml();
 	if (noHtml) {
 		// Recém-buscado pelo lado nativo: não precisa de REST nem de /preco-inicial.
@@ -532,9 +551,9 @@ function buscarTickers() {
 		return Promise.resolve(noHtml);
 	}
 	const rest = buscarJSON(URL_TICKERS);
-	const peloPython = buscarPrecoInicial().then(dados => ({ origem: 'python', dados }));
+	const peloApp = buscarPrecoInicial().then(dados => ({ origem: 'python', dados }));
 	const peloRest = rest.then(dados => ({ origem: 'rest', dados }));
-	return Promise.any([peloPython, peloRest]).then(
+	return Promise.any([peloApp, peloRest]).then(
 		({ origem, dados }) => {
 			Metricas.contar(`primeiro_preco:${origem}`);
 			return dados;
@@ -626,18 +645,9 @@ function registrarFalhaUSD(erro) {
 function depoisDeAtualizarPrecos(geracao, parteEstado) {
 	exibirDolar();
 	if (Object.keys(parteEstado).length) atualizarEstado(parteEstado);
-	concluirCarregamento(); // antes de agendar os alarmes: o silêncio inicial já vale
-	agendarChecagemAlarmes(geracao);
-}
-
-/** Checa os alarmes logo depois da atualização. Não reinicia um prazo pendente:
- *  pelo WebSocket chegam mensagens a cada ~1 s e o prazo nunca venceria. */
-function agendarChecagemAlarmes(geracao) {
-	if (timers.alarmes) return;
-	timers.alarmes = setTimeout(() => {
-		timers.alarmes = 0;
-		if (cicloAtual(geracao)) checarAlarmes();
-	}, ATRASO_CHECAGEM_ALARMES);
+	concluirCarregamento(); // antes de checar os alarmes: o silêncio inicial já vale
+	// Na hora, a cada atualização: checar depois perderia um pico que voltasse antes da checagem.
+	if (cicloAtual(geracao)) checarAlarmes();
 }
 
 // ---------------------------------------------------------------------------
@@ -845,8 +855,8 @@ async function atualizarDolar(geracao) {
 	let falha = null;
 	try {
 		const dados = await buscarJSON(URL_USD_BRL);
-		const compra = paraNumero(dados.USDBRL?.bid, 'USDBRL.bid');
-		const venda = paraNumero(dados.USDBRL?.ask, 'USDBRL.ask');
+		const compra = paraPreco(dados.USDBRL?.bid, 'USDBRL.bid');
+		const venda = paraPreco(dados.USDBRL?.ask, 'USDBRL.ask');
 		cotacao = (compra + venda) / 2;
 	} catch (erro) {
 		falha = erro;
@@ -865,6 +875,7 @@ async function atualizarDolar(geracao) {
 		}
 	} else {
 		falhasDolar = 0;
+		fontes.dolar.respondidaEm = Date.now();
 		ultimaCotacaoDolar = cotacao;
 		marcarAtualizado('dolarComercial');
 		atualizarEstado({ dolar: cotacao });
@@ -886,7 +897,7 @@ async function atualizarTaxas(geracao) {
 	try {
 		const dados = await buscarJSON(URL_TAXAS);
 		// Valida todos os campos antes de escrever: nunca deixa a tela meio atualizada.
-		valores = CAMPOS_TAXA.map(campo => paraNumero(dados[campo], campo));
+		valores = CAMPOS_TAXAS.map(campo => paraNumero(dados[campo], campo));
 	} catch (erro) {
 		falha = erro;
 	}
@@ -901,7 +912,8 @@ async function atualizarTaxas(geracao) {
 		if (falhasTaxas >= CICLOS_ANTES_SEM_DADOS || !taxasNaTela) exibirSemDadosTaxas();
 	} else {
 		falhasTaxas = 0;
-		const taxas = Object.fromEntries(CAMPOS_TAXA.map((campo, indice) => [campo, valores[indice]]));
+		fontes.taxas.respondidaEm = Date.now();
+		const taxas = Object.fromEntries(CAMPOS_TAXAS.map((campo, indice) => [campo, valores[indice]]));
 		exibirTaxas(taxas);
 		atualizarEstado({ taxas });
 		// Mais mudanças recentes, consultas mais próximas (1 min); taxas paradas, até 5 min.
@@ -919,6 +931,18 @@ async function atualizarTaxas(geracao) {
 // Exibição
 // ---------------------------------------------------------------------------
 
+/**
+ * Relógio: a hora do computador, na virada de cada segundo, com ou sem preço novo e também
+ * na pausa. Com a janela oculta ou coberta ele para; ajustarFontes o religa quando ela volta.
+ */
+function atualizarRelogio() {
+	clearTimeout(timers.relogio);
+	if (!paginaVisivel()) return;
+	const agora = new Date();
+	definirTexto(ui.horario, `${formatoData.format(agora)} - ${formatoHora.format(agora)}`);
+	timers.relogio = setTimeout(atualizarRelogio, 1000 - agora.getMilliseconds());
+}
+
 /** Máxima e mínima de 24 h em BRL: na tabela (modo completo) e no rodapé do modo compacto. */
 function exibirMaximaMinimaBRL(maxima, minima) {
 	definirTexto(ui.maxima, maxima);
@@ -930,7 +954,6 @@ function exibirMaximaMinimaBRL(maxima, minima) {
 function exibirBRL({ preco, variacao, maxima, minima }) {
 	const precoFormatado = formatoBRL.format(preco);
 	const { sinal, numero } = partesDoPercentual(variacao);
-	const agora = new Date();
 
 	// No app o título nativo não acompanha o document.title (sempre "BTC Status").
 	if (!isApp) document.title = `${precoFormatado} | ${sinal}${numero}`;
@@ -938,7 +961,6 @@ function exibirBRL({ preco, variacao, maxima, minima }) {
 	precoBRLExibido = preco;
 	definirTexto(ui.preco, precoFormatado);
 	exibirMaximaMinimaBRL(formatoBRL.format(maxima), formatoBRL.format(minima));
-	definirTexto(ui.horario, `${formatoData.format(agora)} - ${formatoHora.format(agora)}`);
 	exibirPercentual(sinal, numero);
 
 	// A seta mostra a direção da última MUDANÇA de preço: com o WebSocket chegam
@@ -1002,13 +1024,13 @@ function exibirDolar() {
 function exibirTaxas(taxas) {
 	taxasNaTela = true;
 	marcarAtualizado('taxas');
-	for (const campo of CAMPOS_TAXA) definirTexto(ui.taxas[campo], `${formatoTaxa.format(taxas[campo])} sat/vB`);
+	for (const campo of CAMPOS_TAXAS) definirTexto(ui.taxas[campo], `${formatoTaxa.format(taxas[campo])} sat/vB`);
 }
 
 function exibirSemDadosTaxas() {
 	taxasNaTela = false;
 	marcarAtualizado('taxas');
-	for (const campo of CAMPOS_TAXA) definirTexto(ui.taxas[campo], SEM_VALOR);
+	for (const campo of CAMPOS_TAXAS) definirTexto(ui.taxas[campo], SEM_VALOR);
 }
 
 /** Esconde a tela de carregamento (ao exibir o estado salvo ou a 1ª resposta de preço). */
@@ -1023,8 +1045,8 @@ function mostrarConteudo() {
 // ---------------------------------------------------------------------------
 // Último estado salvo
 //
-// Ao abrir, a tela mostra os últimos valores recebidos (esmaecidos, com o horário
-// em que foram salvos) até chegarem dados novos. Eles NUNCA entram nos alarmes:
+// Ao abrir, a tela mostra os últimos valores recebidos (esmaecidos) até
+// chegarem dados novos. Eles NUNCA entram nos alarmes:
 // só os campos de texto são preenchidos; ultimoPrecoBRL continua NaN.
 // No app, depende do perfil persistente do WebView2 (localStorage entre execuções).
 // ---------------------------------------------------------------------------
@@ -1044,9 +1066,8 @@ function restaurarEstadoSalvo() {
 	mostrarConteudo();
 }
 
-function exibirEstadoSalvo({ salvoEm, brl, usdt, dolar, taxas }) {
+function exibirEstadoSalvo({ brl, usdt, dolar, taxas }) {
 	exibindoEstadoSalvo = true;
-	const salvo = new Date(salvoEm);
 
 	if (!isApp) document.title = `${formatoBRL.format(brl.preco)} (salvo)`;
 	definirTexto(ui.preco, formatoBRL.format(brl.preco));
@@ -1056,7 +1077,6 @@ function exibirEstadoSalvo({ salvoEm, brl, usdt, dolar, taxas }) {
 	// Seta neutra já com o número: o 1º preço novo a mantém até o preço mudar (exibirBRL).
 	ui.seta.classList.add('seta-neutra');
 	ui.seta.textContent = SETA_POR_DIRECAO[0];
-	definirTexto(ui.horario, `atualizando… (salvo em ${formatoData.format(salvo)} - ${formatoHora.format(salvo)})`);
 	precoBRLExibido = brl.preco; // só exibição: ultimoPrecoBRL continua NaN
 	marcarSalvo('brl');
 	if (usdt) {
@@ -1156,7 +1176,7 @@ function enviarRelatorioAbertura(forcar = false) {
 /**
  * O widget só existe enquanto está visível e o monitoramento está ativo.
  * Ocultar ou pausar remove o iframe (para CPU, memória e rede); exibir clona de
- * novo o <template>, e o script do TradingView recria o gráfico.
+ * novo o <template> com o iframe do gráfico.
  */
 function atualizarGrafico() {
 	// Com a janela do app oculta o gráfico também sai (ele tem a própria rede); volta ao reaparecer.
@@ -1187,7 +1207,7 @@ function criarGrafico() {
 
 let observadorGrafico = null;
 
-/** Mede da montagem até o "load" do iframe criado pelo script do TradingView. */
+/** Mede da montagem até o "load" do iframe do TradingView. */
 function observarCargaGrafico(inicio) {
 	observadorGrafico?.disconnect();
 	observadorGrafico = new MutationObserver(() => {
@@ -1400,11 +1420,6 @@ const ARGUMENTOS_DOS_COMANDOS = {
 const apiPronta = isApp ? Promise.resolve(ponteNativa) : new Promise(() => {});
 if (isApp) Metricas.marcar('api_python_pronta');
 
-/** A ponte nativa (no app, já pronta; fora dele, nunca resolve). */
-function obterApi() {
-	return apiPronta;
-}
-
 /** Chama um comando nativo. Retorna undefined fora do app ou em caso de erro (nunca rejeita). */
 async function chamarApi(metodo, ...argumentos) {
 	if (!isApp) return undefined;
@@ -1494,6 +1509,81 @@ async function avisarAtalho() {
 		? `${lista} já ${verbo} em uso por outro programa. Para trazer ou esconder o BTC Status, use ${situacao.ativo}.`
 		: `${lista} já ${verbo} em uso por outros programas. O BTC Status ficou sem atalho global nesta execução.`;
 	aviso('ATALHO', mensagem, ESPERA_AVISO_ATALHO);
+}
+
+let atualizacaoVencida = false; // chegou a hora de procurar uma versão nova
+
+function agendarAtualizacao(esperaMs) {
+	setTimeout(() => {
+		atualizacaoVencida = true;
+		conferirAtualizacao();
+	}, esperaMs);
+}
+
+/**
+ * Versão nova (src/atualizacao.rs): o lado nativo baixa, confere a assinatura e troca o .exe;
+ * aqui só aparece o aviso. Oculta, coberta ou pausada, a janela não usa a rede: a procura
+ * espera ela voltar (ajustarFontes chama de novo).
+ */
+async function conferirAtualizacao() {
+	if (!atualizacaoVencida || !ativo || !paginaVisivel()) return;
+	atualizacaoVencida = false;
+	if (!mostrarVersaoNova(await chamarApi('verificar_atualizacao'))) agendarAtualizacao(INTERVALO_ATUALIZACAO);
+}
+
+/** Mostra o botão da versão nova no lugar da instalada. Retorna false se não houver nova. */
+function mostrarVersaoNova(nova) {
+	if (typeof nova?.versao !== 'string') return false;
+	const manual = nova.manual === true;
+	el('atualizacao-versao').textContent = `Versão ${nova.versao}`;
+	el('atualizacao-acao').textContent = manual ? 'Baixar' : 'Reiniciar';
+	const botao = el('atualizacao-btn');
+	botao.title = manual
+		? 'Não foi possível trocar o arquivo do app nesta pasta. Clique para abrir a página do download.'
+		: 'Já instalada. Clique para reiniciar o app agora; senão, ela vale na próxima abertura.';
+	botao.hidden = false;
+	const instalada = el('versao-btn');
+	const tinhaFoco = document.activeElement === instalada;
+	instalada.hidden = true;
+	if (tinhaFoco) botao.focus();
+	return true;
+}
+
+let versaoInstalada = '';
+
+async function mostrarVersaoInstalada() {
+	const versao = await chamarApi('versao_do_app');
+	if (typeof versao !== 'string') return;
+	versaoInstalada = `v${versao}`;
+	el('versao-texto').textContent = versaoInstalada;
+	el('versao-btn').hidden = !el('atualizacao-btn').hidden;
+}
+
+/**
+ * Clique na versão instalada: procura na hora, também com o monitoramento pausado (foi um
+ * pedido). Não mexe no prazo da procura automática. Cliques durante a procura ou o
+ * resultado não fazem nada.
+ */
+async function procurarPeloClique() {
+	const botao = el('versao-btn');
+	if (botao.classList.contains('ocupado')) return;
+	const texto = el('versao-texto');
+	botao.classList.add('ocupado');
+	texto.textContent = 'Procurando…';
+	const resposta = await chamarApi('verificar_atualizacao');
+	if (mostrarVersaoNova(resposta)) return;
+	texto.textContent = resposta?.atual === true ? 'Já é a mais nova' : 'Não deu para verificar';
+	setTimeout(() => {
+		texto.textContent = versaoInstalada;
+		botao.classList.remove('ocupado');
+	}, ESPERA_RESULTADO_VERSAO);
+}
+
+async function aplicarAtualizacao() {
+	gravarEstado(true); // o app pode fechar em seguida
+	if (await chamarApi('aplicar_atualizacao') !== true) {
+		aviso('ATUALIZAÇÃO', 'Não foi possível concluir. Feche e abra o BTC Status para usar a versão nova.');
+	}
 }
 
 function aplicarEstadoJanela({ coberta, ausente }) {
@@ -1684,11 +1774,22 @@ function carregarAlertasLocais() {
 		bruto = JSON.parse(localStorage.getItem(CHAVE_ALERTAS) ?? '[]');
 	} catch (erro) {
 		console.error('Alertas inválidos no localStorage:', erro);
+		preservarAlertasIlegiveis();
 		return;
 	}
 	const { alertas: lista, alterado } = normalizarLista(bruto);
 	alertas = lista;
 	if (alterado) gravarLocal(alertas);
+}
+
+/** Copia o texto ilegível para outra chave: a próxima gravação sobrescreveria o único registro. */
+function preservarAlertasIlegiveis() {
+	try {
+		const texto = localStorage.getItem(CHAVE_ALERTAS);
+		if (texto !== null) localStorage.setItem(`${CHAVE_ALERTAS}.bak`, texto);
+	} catch (erro) {
+		console.error('Erro ao preservar os alertas ilegíveis:', erro);
+	}
 }
 
 function gravarLocal(lista) {
@@ -1715,7 +1816,7 @@ function persistirEmDisco(lista) {
  * ainda vazia) apagaria do disco os alertas salvos. No navegador não há leitura assíncrona.
  */
 let alertasSincronizados = !isApp;
-let sincronizacaoRepetida = false; // a leitura que falhou é repetida uma vez, quando a ponte existir
+let sincronizacaoRepetida = false; // a leitura que falhou é repetida uma vez (ESPERA_REPETIR_ALERTAS)
 
 /**
  * Ordena, atualiza a lista em memória e persiste. As listas nunca são alteradas no lugar.
@@ -1742,15 +1843,16 @@ async function sincronizarAlertas() {
 	try {
 		const doDisco = await chamarApi('carregar_alerta');
 		if (!Array.isArray(doDisco)) {
-			// null = arquivo ilegível ou corrompido (o lado nativo guarda uma cópia .bak); undefined = falha na chamada.
+			// null = arquivo corrompido, já guardado como .bak; undefined = o arquivo não pôde ser lido
+			// nem preservado (ex.: preso por outro programa): os alertas do disco ainda estão lá.
 			if (doDisco === null) {
 				// O arquivo ruim já foi preservado como .bak: começar com a lista vazia é seguro.
 				alertasSincronizados = true;
 				aviso('FALHA', 'O arquivo de alertas estava corrompido. Uma cópia .bak foi salva em %APPDATA%\\btcstatus.');
 			} else if (!sincronizacaoRepetida) {
-				// Ponte lenta (abertura fria) ou falha passageira: lê de novo quando a ponte existir.
+				// Falha passageira: lê de novo daqui a pouco.
 				sincronizacaoRepetida = true;
-				apiPronta.then(sincronizarAlertas);
+				setTimeout(sincronizarAlertas, ESPERA_REPETIR_ALERTAS);
 			} else {
 				aviso('FALHA', 'Não foi possível carregar os alertas salvos. Feche e abra o app para tentar de novo.');
 			}
@@ -1952,7 +2054,10 @@ const MENSAGEM_CRIACAO = {
 function criarAlerta() {
 	const resultado = criarNovoAlerta(alertas, ui.campoValor.value, precoParaReativar());
 	if (resultado.lista) {
-		if (gravarAlertas(resultado.lista)) silenciarAlarmes();
+		if (gravarAlertas(resultado.lista)) {
+			silenciarAlarmes();
+			ui.campoValor.value = ''; // só com sucesso: com erro, o usuário corrige o que digitou
+		}
 	} else {
 		aviso('FALHA', MENSAGEM_CRIACAO[resultado.erro], 15000);
 	}
@@ -2042,7 +2147,6 @@ function montarTabelaAlertas() {
 
 	ui.corpoTabela.replaceChildren(linhas);
 
-	ui.campoValor.value = '';
 	if (modalAlertaAberto()) ui.campoValor.focus();
 }
 
@@ -2154,17 +2258,19 @@ async function fecharJanela() {
 
 function registrarEventos() {
 	const cliques = {
-		'centralizar-btn': () => chamarApi('centralizar'),
 		'reload-btn': reiniciar,
 		'pausar-btn': pararIniciar,
 		'fixar-btn': alternarCamada,
 		'alerta-btn': alternarTelaAlerta,
 		'minimize-btn': () => chamarApi('minimizar'),
 		'close-btn': fecharJanela,
+		'versao-btn': procurarPeloClique,
+		'atualizacao-btn': aplicarAtualizacao,
 		'close-btn-carregamento': fecharJanela,
 		'grafico-btn': alternarGrafico,
 		'compacto-btn': alternarCompacto,
-		'overlay': pararIniciar,
+		// Só retoma: pelo teclado, o keydown já pode ter retomado (registrarInteracao).
+		'overlay': () => retomar({ silenciar: true }),
 		'darkback': alternarTelaAlerta,
 		'salvarBotao': criarAlerta,
 		'voltarBotao': alternarTelaAlerta,
@@ -2204,6 +2310,7 @@ document.addEventListener('DOMContentLoaded', () => {
 	atualizarBotaoCompacto();
 	registrarEventos();
 	configurarBotoesJanela();
+	atualizarRelogio();
 	restaurarEstadoSalvo(); // antes das requisições: a tela já abre com os últimos valores
 	// No app, a tela pode aparecer antes de os alertas serem lidos (estado salvo): até lá,
 	// gravarAlertas recusa mudanças (ver alertasSincronizados).
@@ -2220,6 +2327,8 @@ document.addEventListener('DOMContentLoaded', () => {
 		sincronizarCamada();
 		vigiarEstadoJanela();
 		avisarAtalho();
+		mostrarVersaoInstalada();
+		agendarAtualizacao(ESPERA_1A_ATUALIZACAO);
 	}
 	Metricas.marcar('inicializacao_js_concluida');
 });

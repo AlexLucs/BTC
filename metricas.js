@@ -3,8 +3,8 @@
 // ---------------------------------------------------------------------------
 // Substituto vazio do metricas.js na versão de PRODUÇÃO.
 //
-// O "BTC Monitor.spec" empacota este arquivo com o nome metricas.js quando o
-// build é feito sem -ComMedicao: mesma interface, nenhuma coleta, nenhum envio.
+// O src/pagina.rs embute este arquivo com o nome metricas.js quando o build é
+// feito sem -ComMedicao: mesma interface, nenhuma coleta, nenhum envio.
 // As chamadas Metricas.* de script.js viram atalhos (medir só executa a função).
 // Ao mudar a interface de metricas.js, mude aqui também (tests/metricas.test.js confere).
 // ---------------------------------------------------------------------------
