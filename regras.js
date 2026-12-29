@@ -42,8 +42,9 @@ function novoId() {
  */
 function converterValor(entrada) {
 	const numero = typeof entrada === 'number' ? entrada : Number(normalizarTextoDoValor(entrada));
-	if (!Number.isFinite(numero) || numero <= 0) return null;
-	return Math.round(numero * 100) / 100;
+	// Confere depois de arredondar: "0,004" viraria 0 e um número enorme, Infinity.
+	const valor = Math.round(numero * 100) / 100;
+	return Number.isFinite(valor) && valor > 0 ? valor : null;
 }
 
 /** Texto do valor no formato que Number() entende (ver converterValor). */

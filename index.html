@@ -5,7 +5,6 @@
     <meta charset="UTF-8">
     <!--
         CSP: restringe de onde vêm scripts, estilos e conexões.
-        - 'unsafe-inline' em style-src: o TradingView injeta <style>.
         - file: cobre a página aberta direto do disco (navegador e testes); o app a serve
           por http://btc.localhost (protocolo do app, src/pagina.rs), que acrescenta o IPC do
           Tauri (ipc: http://ipc.localhost) ao connect-src.
@@ -17,7 +16,7 @@
     <meta http-equiv="Content-Security-Policy" content="
         default-src 'none';
         script-src 'self' file:;
-        style-src 'self' file: 'unsafe-inline';
+        style-src 'self' file:;
         font-src 'self' file:;
         img-src 'self' file: data:;
         media-src 'self' file:;
@@ -35,8 +34,7 @@
          O WebSocket não reaproveita a conexão HTTP: para ele, só a resolução de DNS.
          O TradingView não tem dica: o gráfico abre oculto, e a conexão antecipada seria
          aberta à toa em toda abertura (ele conecta quando o usuário clica em ⇄).
-         Cada dica fica numa linha só (tools/medir_abertura.py --comparar preconnect
-         as remove para medir a diferença). -->
+         Cada dica fica numa linha só. -->
     <link rel="preconnect" href="https://api.binance.com" crossorigin>
     <link rel="preconnect" href="https://economia.awesomeapi.com.br" crossorigin>
     <link rel="preconnect" href="https://mempool.space" crossorigin>
@@ -62,12 +60,15 @@
              A ordem aqui é a da tela no app, da esquerda para a direita (é a ordem do Tab);
              a posição vem do style.css. -->
         <div class="botao">
-            <button type="button" class="btns" id="centralizar-btn" title="Centralizar" aria-label="Centralizar">▣</button>
             <button type="button" class="btns" id="reload-btn" title="Atualizar" aria-label="Atualizar">↻</button>
             <button type="button" class="btns" id="pausar-btn" title="Pausar" aria-label="Pausar">■</button>
             <button type="button" class="btns" id="fixar-btn" title="Fixar no topo" aria-label="Fixar no topo">△</button>
             <button type="button" class="btns" id="alerta-btn" title="Alertas de preço" aria-label="Alertas de preço">⏱︎</button>
             <button type="button" class="btns" id="grafico-btn" title="Mostrar/ocultar gráfico" aria-label="Mostrar ou ocultar gráfico">⇄</button>
+            <!-- Só no app: a versão instalada; o clique procura uma nova (script.js: procurarPeloClique) -->
+            <button type="button" id="versao-btn" title="Versão instalada. Clique para procurar uma versão nova." hidden><span id="versao-texto" role="status"></span><span id="versao-acao">Verificar</span></button>
+            <!-- Só no app, com uma versão nova pronta (script.js: conferirAtualizacao) -->
+            <button type="button" id="atualizacao-btn" hidden><span id="atualizacao-versao"></span><span id="atualizacao-acao"></span></button>
             <button type="button" class="btns" id="minimize-btn" title="Minimizar" aria-label="Minimizar">_</button>
             <!-- Modo compacto: ⊟ compacta, ⊞ volta ao modo completo (script.js: alternarCompacto) -->
             <button type="button" class="btns" id="compacto-btn" title="Modo compacto" aria-label="Modo compacto">⊟</button>
@@ -130,7 +131,7 @@
         </template>
 
         <!-- Exibido quando o monitoramento está pausado (manual, por falhas ou por inatividade) -->
-        <div id="overlay" class="overlay" title="Clique para retomar o monitoramento" aria-label="Retomar monitoramento" role="button">⏸</div>
+        <button type="button" id="overlay" class="overlay" title="Clique para retomar o monitoramento" aria-label="Retomar monitoramento">⏸</button>
         <!-- Fundo escurecido atrás da tela de alertas; clicar fecha a tela -->
         <div id="darkback" class="overlay"></div>
 
@@ -179,7 +180,7 @@
                 <!-- Começa com a seta neutra: o número já aparece com ela e não se desloca depois -->
                 <span id="info-seta" class="seta-neutra">↔</span>
             </div>
-            <div id="info-time" class="horario_atualizacao" title="Data e hora da última atualização."></div>
+            <div id="info-time" class="horario_atualizacao" title="Data e hora atuais."></div>
 
             <!-- Máximas/mínimas de 24h e taxas da rede -->
             <div class="bottom-left-info">
@@ -204,7 +205,7 @@
                         </tr>
                         <tr><td colspan="2"><hr class="separator"></td></tr>
                         <tr>
-                            <td id="taxa_topico" colspan="2" title="Taxas estimadas de transação Bitcoin. Fonte: mempool.space©. Atualizadas a cada 50–70 s.">Taxas de Rede</td>
+                            <td id="taxa_topico" colspan="2" title="Taxas estimadas de transação Bitcoin. Fonte: mempool.space©. Atualizadas a cada 1 a 5 minutos.">Taxas de Rede</td>
                         </tr>
                         <tr><td colspan="2"><hr class="separator"></td></tr>
                         <tr title="Taxa mínima estimada (menor prioridade, confirmação mais demorada).">

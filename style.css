@@ -207,12 +207,11 @@ html.app textarea {
     color: var(--laranja);
 }
 
-#centralizar-btn { left: 0; }
-#reload-btn      { left: 40px; }
-#pausar-btn      { left: 80px; }
-#fixar-btn       { left: 120px; }
-#alerta-btn      { left: 160px; }
-#grafico-btn     { left: 200px; }
+#reload-btn      { left: 0; }
+#pausar-btn      { left: 40px; }
+#fixar-btn       { left: 80px; }
+#alerta-btn      { left: 120px; }
+#grafico-btn     { left: 160px; }
 /* No app, à direita: _ ⊟/⊞ x. Na camada fundo o _ some e o ⊟/⊞ fica junto do x. No
    navegador, configurarBotoesJanela (script.js) põe o ⊟/⊞ ao lado do ■, também a 40 px.
    A ordem dos botões no index.html segue a da tela (ordem do Tab). */
@@ -221,7 +220,7 @@ html.app textarea {
 /* O x fica junto da borda direita (a área de clique continua com 40 px). */
 #close-btn       { right: 0; justify-content: flex-end; padding-right: 6px; }
 /* No app, a barra ocupa a largura da janela (e não só a do bloco do conteúdo, que tem a
-   largura da tabela): o ▣ encosta na borda esquerda com a mesma folga do x na direita. No
+   largura da tabela): o ↻ encosta na borda esquerda com a mesma folga do x na direita. No
    navegador a barra continua no bloco (numa janela larga os botões iriam aos cantos). */
 html.app .botao {
     position: fixed;
@@ -230,7 +229,66 @@ html.app .botao {
     right: 0;
     height: var(--altura-barra);
 }
-html.app #centralizar-btn { justify-content: flex-start; padding-left: 6px; }
+html.app #reload-btn { justify-content: flex-start; padding-left: 6px; }
+
+/* Versão instalada: no centro do mesmo vão, só com a largura do texto (o resto do vão
+   continua arrastando a janela). Some quando há uma versão nova pronta. */
+#versao-btn {
+    position: absolute;
+    top: 4px;
+    left: 290px;
+    transform: translateX(-50%);
+    min-width: 64px;
+    height: 32px;
+    padding: 0;
+    background: none;
+    border: none;
+    font-family: inherit;
+    font-size: 12px;
+    line-height: 14px;
+    white-space: nowrap;
+    color: var(--cinza-escuro);
+    cursor: pointer;
+}
+
+#versao-btn span { display: block; }
+#versao-btn #versao-acao { display: none; }
+
+#versao-btn:hover,
+#versao-btn:focus-visible { color: var(--laranja); }
+
+#versao-btn:hover #versao-acao,
+#versao-btn:focus-visible #versao-acao { display: block; }
+
+/* Procurando ou mostrando o resultado: só o texto. */
+#versao-btn.ocupado { color: var(--cinza-claro); cursor: default; }
+#versao-btn.ocupado #versao-acao { display: none; }
+
+/* Versão nova pronta: no vão da barra entre o ⇄ e o _ (200 a 380 px), nos dois modos. */
+#atualizacao-btn {
+    position: absolute;
+    top: 4px;
+    left: 224px;
+    width: 132px;
+    height: 32px;
+    padding: 0;
+    background: none;
+    border: 1px solid var(--laranja);
+    border-radius: 4px;
+    font-family: inherit;
+    font-size: 12px;
+    line-height: 14px;
+    color: var(--laranja);
+    cursor: pointer;
+}
+
+#atualizacao-btn span { display: block; }
+
+#atualizacao-btn:hover,
+#atualizacao-btn:focus-visible {
+    background-color: var(--laranja);
+    color: var(--fundo);
+}
 
 /* ---------------------------------------------------------------------------
    Sobreposições
@@ -254,9 +312,13 @@ html.app #centralizar-btn { justify-content: flex-start; padding-left: 6px; }
 
 #overlay {
     color: var(--texto);
+    font-family: inherit;
     font-size: 15rem;
     z-index: 1000;
     cursor: pointer;
+    /* É um <button> (funciona pelo teclado): sem a borda e o espaço padrão dele. */
+    padding: 0;
+    border: 0;
 }
 
 /* ---------------------------------------------------------------------------
@@ -540,7 +602,7 @@ table {
 
 /* ---------------------------------------------------------------------------
    Modo compacto (classe "compacto" no <html>; script.js: alternarCompacto).
-   No app, a janela passa a ter 500x388 (BTC_Monitor.py: ALTURA_COMPACTA); no
+   No app, a janela passa a ter 500x388 (src/janela.rs: ALTURA_COMPACTA); no
    navegador, só o layout muda. Sem o logo, a tabela, o gráfico e o botão ⇄; a
    máxima e a mínima de 24 h em BRL ficam numa linha só (#info-faixa).
    --------------------------------------------------------------------------- */
